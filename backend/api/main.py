@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from threading import Lock
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -68,8 +69,18 @@ def get_agent() -> AnalystAgent:
     raise HTTPException(status_code=503, detail=f"Неизвестный LLM_PROVIDER: {provider_name}")
 
 
-@lru_cache(maxsize=1)
+_pipeline_lock = Lock()
+
+
 def get_pipeline() -> CasePipeline:
+    # lru_cache допускает несколько одновременных вычислений при первом вызове.
+    # Все вкладки должны работать с одним и тем же хранилищем кейсов.
+    with _pipeline_lock:
+        return _shared_pipeline()
+
+
+@lru_cache(maxsize=1)
+def _shared_pipeline() -> CasePipeline:
     from analyst.java_reviewer import JavaReviewer
     from orchestration.pipeline import UnavailableReviewer
     if get_setting("MAI_API_KEY") and (
@@ -79,7 +90,10 @@ def get_pipeline() -> CasePipeline:
     else:
         generator = UnavailableGenerator()
     reviewer = JavaReviewer.from_env() if get_setting("MAI_API_KEY") and get_setting("MAI_REVIEWER_MODEL") else UnavailableReviewer()
-    return CasePipeline(get_agent(), generator=generator, reviewer=reviewer)
+    limit = get_setting("JAVA_MAX_ATTEMPTS", "3")
+    if limit not in {"1", "2", "3"}:
+        raise HTTPException(status_code=503, detail="JAVA_MAX_ATTEMPTS должен быть от 1 до 3")
+    return CasePipeline(get_agent(), generator=generator, reviewer=reviewer, max_attempts=int(limit))
 
 
 @app.get("/health")

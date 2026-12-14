@@ -57,6 +57,18 @@ class CaseAcceptance(BaseModel):
     accepted: bool = True
 
 
+class JavaAttempt(BaseModel):
+    """Краткий протокол одного прохода без копирования исходников и логов."""
+
+    number: int
+    status: Literal["REVIEW_REJECTED", "JAVA_CHECK_FAILED", "READY", "PIPELINE_ERROR"]
+    generator_model: str | None = None
+    reviewer_model: str | None = None
+    artifact_fingerprint: str | None = None
+    feedback: str
+    checks_run: int = 0
+
+
 class PipelineReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +77,8 @@ class PipelineReport(BaseModel):
     model_fingerprint: str
     artifact_fingerprint: str | None = None
     artifact: JavaArtifact | None = None
+    attempts: list[JavaAttempt] = Field(default_factory=list)
+    max_attempts: int = Field(default=1, ge=1, le=3)
     review: JavaReview | None = None
     compile_and_check: JavaCheckResult | None = None
     message: str | None = None

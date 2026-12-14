@@ -17,7 +17,7 @@ from java_runner import JavaArtifact, JavaCheckResult, JavaCheckStatus, run_java
 from java_runner.identity import fingerprint_artifact, fingerprint_model
 from model_checker import BehavioralModel, TLCConfig, VerificationStatus, generate_tla
 
-from .schemas import CaseAcceptance, CaseAnalysis, JavaReview, PipelineReport, ReviewSeverity
+from .schemas import CaseAcceptance, CaseAnalysis, JavaAttempt, JavaReview, PipelineReport, ReviewSeverity
 
 
 class PipelineError(ValueError):
@@ -76,6 +76,7 @@ class CaseState:
     check: JavaCheckResult | None = None
     status: str = "ANALYZED"
     message: str | None = None
+    attempts: list[JavaAttempt] = field(default_factory=list)
     revoked: bool = False
     created_at: float = field(default_factory=time.monotonic)
     lock: object = field(default_factory=Lock, repr=False)
@@ -92,6 +93,13 @@ class CasePipeline:
     max_cases: int = 64
     store_lock: object = field(default_factory=Lock, repr=False)
     source_mode: str = "live"
+    max_attempts: int = 3
+
+    def __post_init__(self):
+        if type(self.max_attempts) is not int or not 1 <= self.max_attempts <= 3:
+            raise ValueError("Число проходов Java должно быть от 1 до 3")
+        if self.source_mode == "recorded" or not callable(getattr(self.generator, "revise", None)):
+            self.max_attempts = 1
 
     def _prune(self):
         now = time.monotonic()
@@ -170,62 +178,127 @@ class CasePipeline:
             raise PipelineError("Модель изменилась; необходим новый анализ и принятие")
         if not case.lock.acquire(blocking=False):
             raise PipelineError("Генерация этого кейса уже выполняется")
-        case.artifact = case.review = case.check = None
-        case.status, case.message = "GENERATING", None
+        case.attempts = []
+        previous = None
         try:
-            artifact = self.generator.generate(case.requirements, case.model, case.model_fingerprint)
-            if case.revoked:
-                raise PipelineError("Принятие отозвано")
-            artifact = JavaArtifact.model_validate(artifact).model_copy(deep=True)
-            artifact_fingerprint = fingerprint_artifact(artifact)
-            if artifact.model_fingerprint != case.model_fingerprint:
-                raise PipelineError("Артефакт ссылается на другую версию модели")
-            case.artifact = artifact
-            case.status = "GENERATED"
-            review = JavaReview.model_validate(
-                self.reviewer.review(
-                    case.requirements,
-                    case.model,
-                    artifact,
-                    case.model_fingerprint,
+            for number in range(1, self.max_attempts + 1):
+                case.artifact = case.review = case.check = None
+                case.status, case.message = "GENERATING", None
+                if case.revoked or fingerprint_model(case.model) != case.model_fingerprint:
+                    raise PipelineError("Принятие отозвано или модель изменилась")
+                if previous is None:
+                    artifact = self.generator.generate(case.requirements, case.model, case.model_fingerprint)
+                else:
+                    artifact = self.generator.revise(
+                        case.requirements, case.model, case.model_fingerprint,
+                        previous, case.attempts[-1].feedback,
+                    )
+                status = self._check_attempt(case, artifact)
+                feedback = self._feedback(case, status)
+                self._record(case, status, feedback)
+                if status == "READY":
+                    return self._report(case, status, feedback)
+                repairable = status == "REVIEW_REJECTED" or (
+                    case.check and case.check.status in {JavaCheckStatus.COMPILE_ERROR, JavaCheckStatus.BEHAVIOR_VIOLATED}
                 )
-            )
-            if (
-                review.model_fingerprint != case.model_fingerprint
-                or review.artifact_fingerprint != artifact_fingerprint
-            ):
-                raise PipelineError("Результат reviewer относится к другой модели или артефакту")
-            case.review = review
-            if case.revoked:
-                raise PipelineError("Принятие отозвано")
-            if not artifact.generator_model or not review.reviewer_model or artifact.generator_model.casefold() == review.reviewer_model.casefold():
-                raise PipelineError("Нужны две разные подтверждённые модели LLM")
-            paths = {source.path: len(source.content.splitlines()) for source in artifact.files}
-            for finding in review.findings:
-                if finding.file is not None and (finding.file not in paths or (finding.line is not None and finding.line > paths[finding.file])):
-                    raise PipelineError("Reviewer указал несуществующий файл/строку")
-            if not review.approved or any(item.severity == ReviewSeverity.ERROR for item in review.findings):
-                return self._report(case, "REVIEW_REJECTED", "Reviewer отклонил Java-артефакт")
-            case.status = "REVIEWED"
-            check = self.runner(artifact, case.model)
-            case.check = JavaCheckResult.model_validate(check)
-            if case.check.model_fingerprint != case.model_fingerprint or case.check.artifact_fingerprint != artifact_fingerprint:
-                raise PipelineError("Проверка Java относится к другой модели или исходникам")
-            if case.check.status != JavaCheckStatus.PASSED:
-                return self._report(case, "JAVA_CHECK_FAILED", "Java-артефакт не прошёл компиляцию или поведенческую проверку")
-            if case.check.compilation != "PASSED" or case.check.coverage != "COMPLETE_STATE_EVENT":
-                raise PipelineError("Недостаточно свидетельств компиляции и покрытия")
-            if fingerprint_model(case.model) != case.model_fingerprint or fingerprint_artifact(artifact) != artifact_fingerprint:
-                raise PipelineError("Модель или исходники изменились во время проверки")
-            return self._report(case, "READY", "Java-артефакт прошёл reviewer и поведенческую проверку")
+                if not repairable:
+                    return self._report(case, status, "Проверка Java не завершена. Автоповтор отключён для этой ошибки.")
+                if number == self.max_attempts:
+                    return self._report(case, status, f"Достигнут предел проходов ({number}). Код не принят.")
+                previous = case.artifact
         except Exception:
-            return self._report(case, "PIPELINE_ERROR", "Этап Java не завершён; проверьте настройки и соответствие версий")
+            message = "Этап Java не завершён. Проверьте настройки и соответствие версий."
+            if not case.revoked:
+                self._record(case, "PIPELINE_ERROR", message)
+            return self._report(case, "PIPELINE_ERROR", message)
         finally:
             case.lock.release()
+
+    @staticmethod
+    def _feedback(case: CaseState, status: str) -> str:
+        if status == "READY":
+            return "Java-модуль прошёл независимое ревью и поведенческую проверку."
+        if status == "REVIEW_REJECTED":
+            lines = []
+            for item in case.review.findings:
+                where = " ".join(str(x) for x in (item.file, item.line, item.transition, item.rule) if x)
+                lines.append(f"{item.severity.value} {where}: {item.message}")
+            lines.append(case.review.message or "Рецензент отклонил исходники. Сверьте их с моделью.")
+        else:
+            check = case.check
+            lines = [check.status.value, check.failed_check, check.message]
+            if check.status == JavaCheckStatus.COMPILE_ERROR:
+                lines.append(check.stderr)
+            elif check.status == JavaCheckStatus.BEHAVIOR_VIOLATED:
+                lines.append(check.stdout[-1500:])
+        return "\n".join(line for line in lines if line)[:6000]
+
+    @staticmethod
+    def _record(case: CaseState, status: str, feedback: str):
+        case.attempts.append(JavaAttempt(
+            number=len(case.attempts) + 1, status=status, feedback=feedback,
+            generator_model=case.artifact.generator_model if case.artifact else None,
+            reviewer_model=case.review.reviewer_model if case.review else None,
+            artifact_fingerprint=fingerprint_artifact(case.artifact) if case.artifact else None,
+            checks_run=case.check.checks_run if case.check else 0,
+        ))
+
+    def _check_attempt(self, case: CaseState, artifact: JavaArtifact) -> str:
+        if case.revoked:
+            raise PipelineError("Принятие отозвано")
+        artifact = JavaArtifact.model_validate(artifact).model_copy(deep=True)
+        artifact_fingerprint = fingerprint_artifact(artifact)
+        if artifact.model_fingerprint != case.model_fingerprint:
+            raise PipelineError("Артефакт ссылается на другую версию модели")
+        if fingerprint_model(case.model) != case.model_fingerprint:
+            raise PipelineError("Модель изменилась во время генерации")
+        case.artifact = artifact
+        case.status = "GENERATED"
+        review = JavaReview.model_validate(
+            self.reviewer.review(
+                case.requirements,
+                case.model,
+                artifact,
+                case.model_fingerprint,
+            )
+        )
+        if (
+            review.model_fingerprint != case.model_fingerprint
+            or review.artifact_fingerprint != artifact_fingerprint
+        ):
+            raise PipelineError("Результат reviewer относится к другой модели или артефакту")
+        if fingerprint_artifact(artifact) != artifact_fingerprint or fingerprint_model(case.model) != case.model_fingerprint:
+            raise PipelineError("Модель или исходники изменились во время ревью")
+        case.review = review
+        if case.revoked:
+            raise PipelineError("Принятие отозвано")
+        if not artifact.generator_model or not review.reviewer_model or artifact.generator_model.casefold() == review.reviewer_model.casefold():
+            raise PipelineError("Нужны две разные подтверждённые модели LLM")
+        paths = {source.path: len(source.content.splitlines()) for source in artifact.files}
+        for finding in review.findings:
+            if finding.file is not None and (finding.file not in paths or (finding.line is not None and finding.line > paths[finding.file])):
+                raise PipelineError("Reviewer указал несуществующий файл/строку")
+        if not review.approved or any(item.severity == ReviewSeverity.ERROR for item in review.findings):
+            return "REVIEW_REJECTED"
+        case.status = "REVIEWED"
+        check = self.runner(artifact, case.model)
+        case.check = JavaCheckResult.model_validate(check)
+        if case.check.model_fingerprint != case.model_fingerprint or case.check.artifact_fingerprint != artifact_fingerprint:
+            raise PipelineError("Проверка Java относится к другой модели или исходникам")
+        if case.revoked:
+            raise PipelineError("Принятие отозвано")
+        if fingerprint_model(case.model) != case.model_fingerprint or fingerprint_artifact(artifact) != artifact_fingerprint:
+            raise PipelineError("Модель или исходники изменились во время проверки")
+        if case.check.status != JavaCheckStatus.PASSED:
+            return "JAVA_CHECK_FAILED"
+        if case.check.compilation != "PASSED" or case.check.coverage != "COMPLETE_STATE_EVENT":
+            raise PipelineError("Недостаточно свидетельств компиляции и покрытия")
+        return "READY"
 
     def _report(self, case: CaseState, status: str, message: str | None, *, persist: bool = True) -> PipelineReport:
         if case.revoked:
             case.artifact = case.review = case.check = None
+            case.attempts = []
             status, message = "PIPELINE_ERROR", "Кейс удалён, принятие отозвано"
         if persist:
             case.status, case.message = status, message
@@ -238,6 +311,7 @@ class CasePipeline:
             review=case.review.model_copy(deep=True) if case.review else None,
             compile_and_check=case.check.model_copy(deep=True) if case.check else None,
             message=message,
+            attempts=list(case.attempts), max_attempts=self.max_attempts,
             mode=self.source_mode,
         )
 

@@ -25,6 +25,46 @@ function ready(): JavaReport {
 const ok = (body: unknown) => ({ ok: true, json: async () => body });
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn()); });
 
+it("показывает историю отказа и повторной проверки в одном отчёте", async () => {
+  const state = saved();
+  const report = ready();
+  report.max_attempts = 3;
+  report.attempts = [
+    { number: 1, status: "REVIEW_REJECTED", generator_model: "g", reviewer_model: "r",
+      artifact_fingerprint: "old", feedback: "Пропущено условие Execute", checks_run: 0 },
+    { number: 2, status: "READY", generator_model: "g", reviewer_model: "r",
+      artifact_fingerprint: "source1", feedback: "Условие исправлено", checks_run: 12 },
+  ];
+  vi.mocked(fetch).mockResolvedValueOnce(ok({ ...state, accepted: true }) as Response)
+    .mockResolvedValueOnce(ok(report) as Response);
+  render(<AnalysisTabs result={state.analysis} savedCase={state} />);
+  await acceptAndGenerate();
+  expect(await screen.findByText("Проход 2 из 3")).toBeInTheDocument();
+  expect(screen.getByText("Пропущено условие Execute")).toBeInTheDocument();
+  expect(screen.getByText(/Замечания переданы/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: "Java-код" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Проверки Java" }));
+  expect(screen.getByText("Проход 2 из 3")).toBeInTheDocument();
+});
+
+it("при исчерпании лимита не обещает новую попытку и не показывает успех", async () => {
+  const state = saved();
+  const report = ready();
+  report.max_attempts = 1;
+  report.status = "REVIEW_REJECTED";
+  report.review!.approved = false;
+  report.compile_and_check = null;
+  report.attempts = [{ number: 1, status: "REVIEW_REJECTED", generator_model: "g", reviewer_model: "r",
+    artifact_fingerprint: "source1", feedback: "Исправьте переход", checks_run: 0 }];
+  vi.mocked(fetch).mockResolvedValueOnce(ok({ ...state, accepted: true }) as Response)
+    .mockResolvedValueOnce(ok(report) as Response);
+  render(<JavaProduct saved={state} />);
+  await acceptAndGenerate();
+  expect(await screen.findByText("Проход 1 из 1")).toBeInTheDocument();
+  expect(screen.queryByText(/Замечания переданы/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Модуль прошёл обязательные проверки")).not.toBeInTheDocument();
+});
+
 async function acceptAndGenerate() {
   const tab = screen.queryByRole("tab", { name: "Проверки Java" });
   if (tab) await userEvent.click(tab);
