@@ -12,7 +12,7 @@ async function proxy(request: Request, context: { params: Promise<{ segments?: s
       method: request.method,
       headers: { "Content-Type": "application/json" },
       body: request.method === "POST" ? await request.text() : undefined,
-      cache: "no-store", signal: AbortSignal.timeout(470_000),
+      cache: "no-store", signal: AbortSignal.timeout(segments[1] === "generate" ? 1_010_000 : 470_000),
     });
     const headers = new Headers();
     for (const name of ["content-type", "content-disposition"]) {

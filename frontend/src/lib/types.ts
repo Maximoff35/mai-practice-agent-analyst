@@ -141,7 +141,19 @@ export type JavaReview = {
   findings: { severity: string; message: string; file?: string | null; line?: number | null; rule?: string | null; transition?: string | null }[];
 };
 
+export type JavaAttempt = {
+  number: number;
+  status: "REVIEW_REJECTED" | "JAVA_CHECK_FAILED" | "READY" | "PIPELINE_ERROR";
+  generator_model: string | null;
+  reviewer_model: string | null;
+  artifact_fingerprint: string | null;
+  feedback: string;
+  checks_run: number;
+};
+
 export type JavaReport = {
+  attempts?: JavaAttempt[];
+  max_attempts?: number;
   case_id: string;
   status: string;
   model_fingerprint: string;

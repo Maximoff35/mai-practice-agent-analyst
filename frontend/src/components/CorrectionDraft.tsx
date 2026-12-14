@@ -46,6 +46,7 @@ export default function CorrectionDraft({ saved, checking, onCheck }: Props) {
 
   return <section aria-label="Правка требований" className="flex flex-col gap-3 rounded-xl border border-accent/30 bg-panel p-4 text-sm">
     <h2 className="font-semibold">Нарушено свойство модели</h2>
+    <p className="text-foreground/75">Human-in-the-loop · Агент предложит правку. Вы решаете, менять ли требования.</p>
     {!proposal ? <button className={button + " self-start"} type="button" disabled={loading} onClick={ask}>
       {loading ? "Ищем причину…" : "Предложить исправление"}
     </button> : <>

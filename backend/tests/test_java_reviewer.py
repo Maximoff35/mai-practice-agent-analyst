@@ -33,6 +33,8 @@ def test_review_bound_to_exact_sources_and_actual_role(fixed_model, approved):
     assert result.reviewer_model == "review-model"
     sent = json.loads(calls[0]["messages"][1]["content"])
     assert sent["artifact"]["files"] == [source.model_dump(mode="json") for source in artifact.files]
+    assert sent["line_counts"] == {"Machine.java": 1}
+    assert "LLM-as-a-Judge" in calls[0]["messages"][0]["content"]
     assert calls[0]["model"] == "requested-review"
     assert "secret-key" not in json.dumps(sent)
 
