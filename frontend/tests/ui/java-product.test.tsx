@@ -28,18 +28,18 @@ beforeEach(() => { vi.stubGlobal("fetch", vi.fn()); });
 async function acceptAndGenerate() {
   const tab = screen.queryByRole("tab", { name: "Проверки Java" });
   if (tab) await userEvent.click(tab);
-  await userEvent.click(screen.getByRole("checkbox"));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Принять эту модель" }));
   await screen.findByRole("button", { name: "Модель принята" });
   await userEvent.click(screen.getByRole("button", { name: "Сгенерировать и проверить Java" }));
 }
 
-it("требует явный просмотр и серверное принятие перед генерацией", async () => {
+it("принимает модель одной кнопкой и ждёт подтверждения сервера перед генерацией", async () => {
   const state = saved();
   const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(ok({ ...state, accepted: true }) as Response)
     .mockResolvedValueOnce(ok(ready()) as Response);
   const { container } = render(<JavaProduct saved={state} />);
-  expect(screen.getByRole("button", { name: "Принять эту модель" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Принять эту модель" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Сгенерировать и проверить Java" })).toBeDisabled();
   await acceptAndGenerate();
   expect(await screen.findByText("Модуль прошёл обязательные проверки")).toBeInTheDocument();

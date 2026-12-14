@@ -12,7 +12,6 @@ const STATUS: Record<string, string> = {
 };
 
 export default function JavaProduct({ saved, view = "checks" }: { saved: CaseAnalysis | null; view?: "checks" | "code" }) {
-  const [confirmed, setConfirmed] = useState(false);
   const [accepted, setAccepted] = useState(saved?.accepted ?? false);
   const [busy, setBusy] = useState<"accept" | "generate" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,9 +67,9 @@ export default function JavaProduct({ saved, view = "checks" }: { saved: CaseAna
     <p className="text-sm text-foreground/70">TLC проверяет выбранные свойства модели. Другая LLM рецензирует исходники, а javac и поведенческие тесты проверяют реализацию. Это отдельные свидетельства, а не формальное доказательство Java-кода.</p>
     {!saved ? <p className="text-sm text-amber-400">Для генерации нужен новый сохранённый анализ на сервере.</p> : !eligible ?
       <p className="text-sm text-amber-400">Генерация недоступна: все выбранные свойства должны успешно пройти TLC. Нарушение или незавершённая проверка требуют уточнения требований и нового анализа.</p> : <>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={accepted || !!busy} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1" />Я просмотрел требования, модель, предположения и выбранные свойства</label>
+      {!accepted && <p className="text-sm">Перед принятием сверьте требования, предположения и свойства модели. Генерация запускается отдельно.</p>}
       <div className="flex flex-wrap gap-3">
-        <button type="button" className={buttonClass} disabled={!confirmed || accepted || !!busy} onClick={() => void accept()}>{busy === "accept" ? "Принимаем модель…" : accepted ? "Модель принята" : "Принять эту модель"}</button>
+        <button type="button" className={buttonClass} disabled={accepted || !!busy} onClick={() => void accept()}>{busy === "accept" ? "Принимаем модель…" : accepted ? "Модель принята" : "Принять эту модель"}</button>
         <button type="button" className={buttonClass} disabled={!accepted || !!busy} onClick={() => void generate()}>{busy === "generate" ? "Генерация, ревью и Java-проверки…" : "Сгенерировать и проверить Java"}</button>
       </div>
       {busy === "generate" && <p role="status" className="text-sm text-foreground/70">Генератор → независимое LLM-ревью → компиляция → поведенческие проверки. Это может занять несколько минут.</p>}
