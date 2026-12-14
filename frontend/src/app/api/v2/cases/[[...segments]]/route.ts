@@ -2,7 +2,7 @@
 async function proxy(request: Request, context: { params: Promise<{ segments?: string[] }> }) {
   const { segments = [] } = await context.params;
   if (segments.length > 2 || segments.some((part) => !/^[A-Za-z0-9_-]+$/.test(part)) ||
-      (segments.length === 2 && !["accept", "generate", "download"].includes(segments[1]))) {
+      (segments.length === 2 && !["accept", "generate", "download", "suggest", "specifications"].includes(segments[1]))) {
     return Response.json({ detail: "Неизвестный маршрут кейса." }, { status: 404 });
   }
   const suffix = segments.map(encodeURIComponent).join("/");

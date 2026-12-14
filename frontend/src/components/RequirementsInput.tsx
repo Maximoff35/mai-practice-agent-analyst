@@ -9,7 +9,7 @@ type RequirementsInputProps = {
   disabled?: boolean;
 };
 
-const MAX_LENGTH = 4000;
+export const MAX_LENGTH = 4000;
 
 export default function RequirementsInput({
   value,
