@@ -12,9 +12,10 @@ from typing import Protocol
 from uuid import uuid4
 
 from analyst import AnalysisResult, AnalystAgent
+from analyst.corrections import Correction, propose_correction
 from java_runner import JavaArtifact, JavaCheckResult, JavaCheckStatus, run_java_module
 from java_runner.identity import fingerprint_artifact, fingerprint_model
-from model_checker import BehavioralModel, VerificationStatus
+from model_checker import BehavioralModel, TLCConfig, VerificationStatus, generate_tla
 
 from .schemas import CaseAcceptance, CaseAnalysis, JavaReview, PipelineReport, ReviewSeverity
 
@@ -121,6 +122,24 @@ class CasePipeline:
                 return self.cases[case_id]
             except KeyError as error:
                 raise CaseNotFoundError("Кейс не найден или срок его хранения истёк") from error
+
+    def suggest(self, case_id: str) -> Correction:
+        case = self._case(case_id)
+        if case.analysis.verification_result.status != VerificationStatus.PROPERTY_VIOLATED:
+            raise PipelineError("Правку можно запросить только при нарушении свойства")
+        if self.source_mode == "recorded":
+            raise PipelineError("В режиме записи можно уточнить требования вручную")
+        return propose_correction(self.agent.provider, case.analysis)
+
+    def specifications(self, case_id: str) -> list[dict[str, str]]:
+        model = self._case(case_id).model
+        limit = TLCConfig.from_env().max_states
+        modules = []
+        for prop in model.properties:
+            single = model.model_copy(update={"properties": [prop], "interpretation": None})
+            files = generate_tla(single, max_states=limit)
+            modules.append({"property": prop.name, "tla": files.tla, "cfg": files.cfg})
+        return modules
 
     def accept(self, acceptance: CaseAcceptance) -> CaseAnalysis:
         case = self._case(acceptance.case_id)
