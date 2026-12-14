@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { acceptCase, generateJava } from "@/lib/java-api";
+import { useEffect, useState } from "react";
+import { acceptCase, generateJava, javaProgress } from "@/lib/java-api";
 import type { CaseAnalysis, JavaReport } from "@/lib/types";
 
 const STATUS: Record<string, string> = {
@@ -11,11 +11,53 @@ const STATUS: Record<string, string> = {
   PIPELINE_ERROR: "Этап Java не завершён",
 };
 
+function Attempts({ report, running }: { report: JavaReport; running: boolean }) {
+  if (!report.attempts || !report.max_attempts) return null;
+  const count = report.attempts.length;
+  const current = Math.min(count + Number(running), report.max_attempts);
+  return <section aria-label="История проверок Java" className="flex flex-col gap-2 text-sm">
+    <h3 className="font-semibold">Проход {current} из {report.max_attempts}</h3>
+    <p className="text-foreground/70">LLM-as-a-Judge сверяет код с принятой моделью. Каждая исправленная версия проходит новое ревью.</p>
+    <ol className="flex flex-col gap-2">
+      {report.attempts.map((step, index) => <li key={step.number}>
+        <details className="rounded-lg border border-foreground/15 p-3" open={step.status !== "READY"}>
+          <summary className="cursor-pointer">#{step.number} · {STATUS[step.status]}{step.checks_run > 0 && ` · проверок: ${step.checks_run}`}</summary>
+          <p className="mt-2 break-words">Разработчик: {step.generator_model ?? "не подтверждён"} · Рецензент: {step.reviewer_model ?? "нет ответа"}</p>
+          {step.artifact_fingerprint && <p className="text-xs text-foreground/60">Версия кода: {step.artifact_fingerprint.slice(0, 12)}</p>}
+          <p className="console-scrollbar mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words">{step.feedback}</p>
+          {(index + 1 < count || (running && current > step.number)) &&
+            <p className="mt-2 text-accent">Замечания переданы разработчику для следующего прохода.</p>}
+        </details>
+      </li>)}
+    </ol>
+  </section>;
+}
+
 export default function JavaProduct({ saved, view = "checks" }: { saved: CaseAnalysis | null; view?: "checks" | "code" }) {
   const [accepted, setAccepted] = useState(saved?.accepted ?? false);
   const [busy, setBusy] = useState<"accept" | "generate" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<JavaReport | null>(null);
+  const [progress, setProgress] = useState<JavaReport | null>(null);
+  useEffect(() => {
+    if (!saved || busy !== "generate") return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll(current: CaseAnalysis) {
+      try {
+        const snapshot = await javaProgress(current.case_id);
+        if (active && snapshot.case_id === current.case_id && snapshot.model_fingerprint === current.model_fingerprint &&
+            ["GENERATING", "GENERATED", "REVIEWED"].includes(snapshot.status)) {
+          setProgress(snapshot);
+        }
+      } catch {
+        // Итог запроса генерации не зависит от доступности промежуточного отчёта.
+      }
+      if (active) timer = setTimeout(() => void poll(current), 3000);
+    }
+    timer = setTimeout(() => void poll(saved), 2000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [busy, saved]);
   const [selectedFile, setSelectedFile] = useState("");
   const verification = saved?.analysis.verification_result;
   const eligible = verification?.status === "PROPERTY_HOLDS" &&
@@ -34,7 +76,7 @@ export default function JavaProduct({ saved, view = "checks" }: { saved: CaseAna
 
   async function generate() {
     if (!saved) return;
-    setBusy("generate"); setError(null); setReport(null);
+    setBusy("generate"); setError(null); setReport(null); setProgress(null);
     try {
       const result = await generateJava(saved.case_id);
       if (result.model_fingerprint !== saved.model_fingerprint) throw new Error("Отчёт относится к другой версии модели.");
@@ -76,9 +118,11 @@ export default function JavaProduct({ saved, view = "checks" }: { saved: CaseAna
     </>}
     {error && <p role="alert" className="text-sm text-red-400">{error} Анализ TLC сохранён.</p>}
     {saved && <details className="text-xs text-foreground/60"><summary className="cursor-pointer">Версия принятия</summary><p className="break-all">Модель: {saved.model_fingerprint}</p>{report?.artifact_fingerprint && <p className="break-all">Исходники: {report.artifact_fingerprint}</p>}</details>}
+    {busy === "generate" && progress && <Attempts report={progress} running />}
     {report && <div className="flex flex-col gap-4">
       <p role="status" className={ready ? "text-accent" : "text-amber-400"}>{ready ? STATUS.READY : report.status === "READY" ? "Недостаточно подтверждений готовности" : STATUS[report.status] ?? "Неизвестный статус; готовность не подтверждена"}</p>
       {report.message && <p className="text-sm">{report.message}</p>}
+      <Attempts report={report} running={false} />
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
         <div><dt className="text-foreground/60">Генератор</dt><dd>{report.artifact?.generator_model ?? "Не подтверждён"}</dd></div>
         <div><dt className="text-foreground/60">Независимый reviewer</dt><dd>{report.review?.reviewer_model ?? "Не выполнен"}</dd></div>

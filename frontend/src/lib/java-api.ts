@@ -4,7 +4,8 @@ async function request(path: string, method: string, body?: unknown) {
   let response: Response;
   try {
     response = await fetch(path, { method, headers: { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(480_000) });
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(path.endsWith("/generate") ? 1_020_000 : 480_000) });
   } catch {
     throw new Error("Не удалось дождаться ответа сервера. Повторите запрос.");
   }
@@ -51,6 +52,10 @@ export async function acceptCase(saved: CaseAnalysis): Promise<CaseAnalysis> {
   return request(`/api/v2/cases/${encodeURIComponent(saved.case_id)}/accept`, "POST", {
     case_id: saved.case_id, model_fingerprint: saved.model_fingerprint, accepted: true,
   });
+}
+
+export async function javaProgress(caseId: string): Promise<JavaReport> {
+  return request(`/api/v2/cases/${encodeURIComponent(caseId)}`, "GET");
 }
 
 export async function generateJava(caseId: string): Promise<JavaReport> {
