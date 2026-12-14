@@ -5,14 +5,16 @@ import ModelCard from "@/components/ModelCard";
 import PropertyCard from "@/components/PropertyCard";
 import VerificationResultCard from "@/components/VerificationResultCard";
 import JavaProduct from "@/components/JavaProduct";
+import Specifications from "@/components/Specifications";
 import type { AnalysisResult, CaseAnalysis } from "@/lib/types";
 
-type TabId = "model" | "property" | "result" | "java" | "code";
+type TabId = "model" | "property" | "result" | "tla" | "java" | "code";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "model", label: "Построенная модель" },
   { id: "property", label: "Проверяемое свойство" },
   { id: "result", label: "Результат проверки" },
+  { id: "tla", label: "TLA+" },
   { id: "java", label: "Проверки Java" },
   { id: "code", label: "Java-код" },
 ];
@@ -82,6 +84,7 @@ export default function AnalysisTabs({ result, savedCase = null }: { result: Ana
         {activeTab === "property" && (
           <PropertyCard properties={result.behavioral_model.properties} />
         )}
+        {activeTab === "tla" && <Specifications caseId={savedCase?.case_id} />}
         {activeTab === "result" && (
           <VerificationResultCard
             result={result.verification_result}

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import RequirementsInput from "@/components/RequirementsInput";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import CorrectionDraft from "@/components/CorrectionDraft";
 import { ModelCardSkeleton } from "@/components/ModelCard";
 import AnalysisTabs from "@/components/AnalysisTabs";
 import InterpretationCard from "@/components/InterpretationCard";
@@ -29,6 +30,20 @@ export default function Home() {
   const [confirmingExample, setConfirmingExample] = useState(false);
   const [confirmingReanalysis, setConfirmingReanalysis] = useState(false);
   const [editing, setEditing] = useState(true);
+  const [checkingDraft, setCheckingDraft] = useState(false);
+
+  async function checkDraft(text: string) {
+    setCheckingDraft(true);
+    try {
+      const next = await analyzeCaseRequirements(text);
+      invalidateJava();
+      setRequirements(text);
+      setResult(next.analysis);
+      setSavedCase(next.saved);
+    } finally {
+      setCheckingDraft(false);
+    }
+  }
 
   function handleExampleClick() {
     if (requirements.trim()) {
@@ -195,6 +210,7 @@ export default function Home() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              disabled={checkingDraft}
               onClick={() => {
                 invalidateJava();
                 setEditing(true);
@@ -211,6 +227,7 @@ export default function Home() {
 
             <button
               type="button"
+              disabled={checkingDraft}
               onClick={refineRequirements}
               className="inline-flex w-fit items-center gap-2 rounded-xl border border-accent/60 bg-accent/15 px-6 py-2.5 text-sm font-medium text-accent transition-colors duration-300 hover:bg-accent/25"
             >
@@ -226,6 +243,8 @@ export default function Home() {
               {result?.requirements ?? requirements}
             </p>
           </div>
+          {savedCase && savedCase.mode !== "recorded" && result?.verification_result.status === "PROPERTY_VIOLATED" &&
+            <CorrectionDraft key={savedCase.case_id} saved={savedCase} checking={checkingDraft} onCheck={checkDraft} />}
         </section>
       )}
 

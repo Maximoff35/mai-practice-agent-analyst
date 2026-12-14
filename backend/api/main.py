@@ -24,6 +24,7 @@ from analyst import (
     JavaGenerator,
 )
 from analyst.config import get_setting
+from analyst.corrections import Correction
 from model_checker import case_result
 from orchestration import (
     CaseAcceptance,
@@ -124,6 +125,30 @@ def analyze_case_for_pipeline(
         raise HTTPException(status_code=502, detail=str(error)) from error
     except PipelineError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@app.post("/api/v2/cases/{case_id}/suggest")
+def suggest(case_id: str, pipeline: Annotated[CasePipeline, Depends(get_pipeline)]) -> Correction:
+    try:
+        return pipeline.suggest(case_id)
+    except CaseNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except PipelineError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except UnsupportedRequirementsError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except MAIError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+@app.get("/api/v2/cases/{case_id}/specifications")
+def specifications(case_id: str, pipeline: Annotated[CasePipeline, Depends(get_pipeline)]) -> list[dict[str, str]]:
+    try:
+        return pipeline.specifications(case_id)
+    except CaseNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Не удалось построить спецификацию этой модели") from error
 
 
 @app.post("/api/v2/cases/{case_id}/accept", response_model=CaseAnalysis)
